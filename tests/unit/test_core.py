@@ -16,6 +16,8 @@ def test_exactly_three_roles():
 def test_admin_can_do_everything_listed():
     every_permission = set().union(*PERMISSIONS.values())
     for permission in every_permission:
+        if permission.endswith("_own"):
+            continue  # admin holds the unrestricted version instead
         assert allows("admin", permission)
 
 

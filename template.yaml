@@ -100,6 +100,7 @@ Resources:
         Variables:
           TABLE_NAME: !Ref MainTable
           USER_POOL_ID: !Ref UserPool
+          AUDIT_TABLE_NAME: !Ref AuditTable
       Policies:
         - Version: '2012-10-17'
           Statement:
@@ -112,9 +113,15 @@ Resources:
                 - dynamodb:Query
               Resource:
                 - !GetAtt MainTable.Arn
+            - Effect: Allow          # audit table: append and read only
+              Action:
+                - dynamodb:PutItem
+                - dynamodb:Query
+              Resource:
+                - !GetAtt AuditTable.Arn
             - Effect: Allow
               Action: cognito-idp:AdminGetUser
-              Resource: !GetAtt UserPool.Arn
+              Resource: !GetAtt UserPool.Arn      
       LoggingConfig:
         LogFormat: JSON
         LogGroup: !Ref FastApiLogGroup
@@ -311,6 +318,36 @@ Resources:
       Description: Read-only users
       UserPoolId: !Ref UserPool
       Precedence: 3
+  AuditTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: saas-dev-audit
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      TimeToLiveSpecification:          # only outsider-probe records carry expires_at
+        AttributeName: expires_at
+        Enabled: true
+      PointInTimeRecoverySpecification: # recover from accidental or malicious deletion
+        PointInTimeRecoveryEnabled: true
+      Tags:
+        - Key: Project
+          Value: multi-tenant-saas
+        - Key: Environment
+          Value: dev
+        - Key: Owner
+          Value: merve
+        - Key: CostCenter
+          Value: learning
+
 
 Outputs:
   ApiUrl:
@@ -340,3 +377,7 @@ Outputs:
   DistributionId:
     Description: CloudFront distribution ID
     Value: !Ref SiteDistribution
+
+  AuditTableName:
+    Description: Audit table name
+    Value: !Ref AuditTable

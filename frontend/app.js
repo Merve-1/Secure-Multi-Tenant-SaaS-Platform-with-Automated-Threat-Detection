@@ -14,7 +14,7 @@
   // Mirrors the backend for showing or hiding buttons only.
   // The API enforces the real rules.
   const PERMISSIONS = {
-    admin: ['read', 'write', 'delete', 'manage'],
+    admin: ['read', 'write', 'delete', 'manage', 'audit'],
     member: ['read', 'write'],
     reviewer: ['read'],
   };
@@ -52,7 +52,8 @@
   let route = 'overview';
   let data = { orgs: [], org: null, members: [], projects: [], tasks: [], pending: [] };
   let filters = { search: '', project: '' };
-
+  let audit = { items: [], next: null, loading: false, error: '' };
+  let auditFilters = { outcome: '', action: '' };
 
   /* ========================================================================
      Helpers
@@ -257,7 +258,7 @@
     data.projects = [];
     data.tasks = [];
     data.pending = [];
-
+    audit = { items: [], next: null, loading: false, error: '' };
     if (!data.org) {
       return;
     }
@@ -274,12 +275,49 @@
     data.pending = await fetchAll(`${base}/approvals`);
   }
 
-  async function refresh() {
-    await loadData();
-    app.innerHTML = '';
+async function refresh() {
+  await loadData();
+  app.innerHTML = '';
+  render();
+  if (route === 'audit' && can('audit')) {
+    await loadAudit();
+  }
+}
+async function loadAudit(append = false) {
+  audit.loading = true;
+  audit.error = '';
+  if (!append) {
+    audit.items = [];
+    audit.next = null;
+  }
+  render();
+
+  try {
+    let cursor = append ? audit.next : null;
+    let added = 0;
+    let pages = 0;
+    // Filters apply after the read, so a page can come back short or empty.
+    // Keep following the cursor until there is something to show.
+    do {
+      const query = new URLSearchParams({ limit: '50' });
+      if (auditFilters.outcome) query.set('outcome', auditFilters.outcome);
+      if (auditFilters.action) query.set('action', auditFilters.action);
+      if (cursor) query.set('cursor', cursor);
+
+      const page = await api('GET', `${orgPath()}/audit?${query}`);
+      audit.items = audit.items.concat(page.items);
+      added += page.items.length;
+      cursor = page.next_cursor;
+      pages += 1;
+    } while (cursor && added < 25 && pages < 5);
+    audit.next = cursor;
+  } catch (err) {
+    audit.error = err.message;
+  } finally {
+    audit.loading = false;
     render();
   }
-
+}
 
   /* ========================================================================
      Login & shell
@@ -338,7 +376,7 @@
 
           <div class="label">SECURITY &amp; GOVERNANCE</div>
           ${disabledNav('Security incidents', '~')}
-          ${disabledNav('Audit trail', '≡')}
+                    ${can('audit') ? navButton('audit', 'Audit trail', '≡') : disabledNav('Audit trail', '≡')}
 
           <div class="me">
             <div class="user">
@@ -616,6 +654,94 @@
         <button class="btn" data-act="new-org">+ Create organization</button>
       </div>`;
   }
+    function auditWho(userId) {
+    const member = data.members.find(m => m.user_id === userId);
+    return member ? member.email : `${String(userId).slice(0, 8)}… (former member)`;
+  }
+
+  function auditTarget(item) {
+    if (!item.target_type) return '';
+    const id = String(item.target_id || '');
+    let label = `${id.slice(0, 8)}…`;
+    if (item.target_type === 'member') {
+      label = auditWho(id);
+    } else if (item.target_type === 'project') {
+      const project = data.projects.find(p => p.id === id);
+      if (project) label = project.name;
+    } else if (item.target_type === 'org' && data.org && id === data.org.id) {
+      label = data.org.name;
+    }
+    return `${item.target_type} · ${label}`;
+  }
+
+  function auditDetails(item) {
+    const parts = Object.entries(item.details || {}).map(([key, value]) =>
+      `${key.replace(/_/g, ' ')}: ${Array.isArray(value) ? value.join(', ') : value}`);
+    if (item.reason) {
+      parts.unshift(`reason: ${item.reason.replace(/_/g, ' ')}`);
+    }
+    return parts.join(' · ');
+  }
+
+  function auditRow(item) {
+    const denied = item.outcome === 'denied';
+    const pill = denied
+      ? '<span class="pill" style="color:#b3261e">Denied</span>'
+      : '<span class="pill ok">Success</span>';
+    const when = new Date(item.timestamp).toLocaleString();
+    const details = auditDetails(item);
+
+    return `
+      <li title="request ${esc(item.request_id || '')}">
+        <span>
+          <b>${esc(item.action)}</b>
+          <small>${esc(auditWho(item.actor_id))} · ${esc(auditTarget(item))}</small>
+          ${details ? `<small>${esc(details)}</small>` : ''}
+        </span>
+        <span class="split">
+          ${pill}
+          <small class="mute">${esc(when)}</small>
+        </span>
+      </li>`;
+  }
+
+  function viewAudit() {
+    const outcomeOptions = [['', 'All outcomes'], ['success', 'Success'], ['denied', 'Denied']]
+      .map(([value, label]) =>
+        `<option value="${value}"${value === auditFilters.outcome ? ' selected' : ''}>${label}</option>`)
+      .join('');
+
+    let body;
+    if (audit.error) {
+      body = `<p class="err">${esc(audit.error)}</p>`;
+    } else if (!audit.items.length && audit.loading) {
+      body = '<p class="empty">Loading…</p>';
+    } else if (!audit.items.length) {
+      body = '<p class="empty">No audit records match.</p>';
+    } else {
+      body = `<ul class="rows">${audit.items.map(auditRow).join('')}</ul>`;
+    }
+
+    const more = audit.next && !audit.loading
+      ? '<button class="btn ghost" data-act="audit-more">Load more</button>'
+      : '';
+
+    return `
+      ${pageHead('AUDIT TRAIL', 'Audit trail',
+        'Who did what in this organization, including refused attempts.',
+        '<button class="btn ghost" data-act="audit-refresh">Refresh</button>')}
+
+      <div class="filters">
+        <select id="audit-outcome">${outcomeOptions}</select>
+        <input id="audit-action" placeholder="Action, e.g. task.update" maxlength="64"
+               value="${esc(auditFilters.action)}">
+      </div>
+
+      <div class="card">
+        ${body}
+        ${more}
+      </div>`;
+  }
 
   function roleSelect(attribute, value) {
     const options = ROLES.map(role => {
@@ -709,6 +835,7 @@
       tasks: viewTasks,
       organizations: viewOrganizations,
       approvals: viewApprovals,
+      audit: viewAudit,
     };
     const view = data.org ? views[route] : viewNoOrganization;
     document.getElementById('main').innerHTML = view();
@@ -902,6 +1029,8 @@
         alert('Create a project first.');
       }
     },
+    'audit-more': () => run(() => loadAudit(true)),
+    'audit-refresh': () => run(() => loadAudit()),
   };
 
 
@@ -915,6 +1044,9 @@
       route = routeButton.dataset.route;
       location.hash = route;
       render();
+      if (route === 'audit') {
+        run(() => loadAudit());
+      }
       return;
     }
 
@@ -946,7 +1078,7 @@
     }
   });
 
-  app.addEventListener('change', event => {
+   app.addEventListener('change', event => {
     if (event.target.id === 'project-filter') {
       filters.project = event.target.value;
       render();
@@ -957,6 +1089,18 @@
       saveOrgId(event.target.value);
       filters.project = '';
       run(refresh);
+      return;
+    }
+
+    if (event.target.id === 'audit-outcome') {
+      auditFilters.outcome = event.target.value;
+      run(() => loadAudit());
+      return;
+    }
+
+    if (event.target.id === 'audit-action') {
+      auditFilters.action = event.target.value.trim().toLowerCase();
+      run(() => loadAudit());
       return;
     }
 
@@ -1017,7 +1161,7 @@
 
   async function start() {
     const hash = location.hash.slice(1);
-    if (['overview', 'organizations', 'approvals', 'projects', 'tasks'].includes(hash)) {
+    if (['overview', 'organizations', 'approvals', 'projects', 'tasks', 'audit'].includes(hash)) {
       route = hash;
     }
 
@@ -1034,8 +1178,14 @@
       return;
     }
 
+        if (route === 'audit' && !can('audit')) {
+      route = 'overview';
+    }
     app.innerHTML = '';
     render();
+    if (route === 'audit') {
+      run(() => loadAudit());
+    }
   }
 
   async function init() {
