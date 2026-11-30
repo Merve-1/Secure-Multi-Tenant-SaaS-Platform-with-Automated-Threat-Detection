@@ -23,11 +23,12 @@ from typing import Any
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
+from core.audit import record_denied, tx_audit
 from core.auth import Member, Membership, require
 from core.db import (PENDING_PREFIX, approval_prefix, get_task_or_404, now, pending_key,
-                     query_page, run_tx, task_key, tpk, tx_audit, tx_delete, tx_put,
+                     query_page, run_tx, task_key, tpk, tx_delete, tx_put,
                      tx_update, used_only)
-from core.log import log_denied, log_event
+from core.log import log_event
 from core.permissions import allows
 from core.schemas import Cursor, Limit, ProjectId, StrictModel, TaskId
 from core.workflow import (REVIEW_ACTIONS, InvalidTransition, available_actions,
@@ -103,7 +104,7 @@ def run_transition(m: Membership, pid: str, tid: str, action: str,
     task = get_task_or_404(m.org_id, pid, tid)
 
     if not may_perform(m, task, action):
-        log_denied(f"authz.approval.{action}", m.org_id, m.caller.user_id,
+        record_denied(f"authz.approval.{action}", m.org_id, m.caller.user_id,
                    role=m.role, resource_id=tid)
         # The handler already required the "review" permission, so for review
         # actions the only way to get here is reviewing your own submission.
@@ -183,9 +184,8 @@ def run_transition(m: Membership, pid: str, tid: str, action: str,
         tx_update(task_key(m.org_id, pid, tid), expression, condition, use_values, use_names),
         *extra_ops,
         tx_put(event),
-        tx_audit(m.org_id, user_id, f"approval.{action}", tid, project_id=pid,
-                 from_state=state, to_state=new_state),
-    ], failures)
+          tx_audit(m.org_id, user_id, f"approval.{action}", tid, project_id=pid,
+                 from_state=state, to_state=new_state),    ], failures)
     log_event(f"approval.{action}", m.org_id, user_id, resource_id=tid, project_id=pid,
               from_state=state, to_state=new_state)
 

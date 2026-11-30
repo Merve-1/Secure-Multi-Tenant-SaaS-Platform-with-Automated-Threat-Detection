@@ -18,7 +18,7 @@ PERMISSIONS: dict[str, frozenset[str]] = {
         "member.read", "member.manage",
         "project.read", "project.write", "project.delete",
         "task.read", "task.create", "task.write", "task.delete",
-        "review", "approval.reopen",
+        "review", "approval.reopen","audit.read",
     }),
     "member": frozenset({
         "org.read", "member.read",

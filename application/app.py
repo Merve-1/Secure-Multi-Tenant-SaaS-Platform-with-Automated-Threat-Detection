@@ -14,7 +14,8 @@ from mangum import Mangum
 
 from core.auth import CallerDep
 from core.log import logger
-from routers import orgs, projects, tasks, approvals
+from core.context import set_request_context
+from routers import orgs, projects, tasks, approvals, audit
 
 app = FastAPI(
     title="Multi-Tenant SaaS API",
@@ -26,6 +27,7 @@ app.include_router(orgs.router)
 app.include_router(projects.router)
 app.include_router(tasks.router)
 app.include_router(approvals.router)
+app.include_router(audit.router)
 
 # --------------------------------------------------------------------------
 # Error handling
@@ -52,6 +54,9 @@ async def aws_error_handler(request: Request, exc: ClientError):
 @app.middleware("http")
 async def request_log(request: Request, call_next):
     start = time.perf_counter()
+    event = request.scope.get("aws.event", {})
+    set_request_context(event.get("requestContext", {}).get("requestId"),
+                        request.method, request.url.path)
     response = await call_next(request)
     response.headers["Cache-Control"] = "no-store"
     response.headers["X-Content-Type-Options"] = "nosniff"
@@ -60,7 +65,6 @@ async def request_log(request: Request, call_next):
         "status": response.status_code,
         "duration_ms": round((time.perf_counter() - start) * 1000)})
     return response
-
 
 # --------------------------------------------------------------------------
 # General endpoints

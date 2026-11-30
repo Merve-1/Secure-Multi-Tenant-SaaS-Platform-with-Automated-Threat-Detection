@@ -22,10 +22,11 @@ from enum import Enum
 from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, Field, model_validator
 
+from core.audit import tx_audit
 from core.auth import Member, Membership, can_modify_task, require, require_task_access
 from core.db import (build_update, find_member_by_email, get_project_or_404,
                      get_task_or_404, now, query_page, run_tx, task_key, task_prefix,
-                     tx_audit, tx_delete, tx_put, tx_update)
+                     tx_delete, tx_put, tx_update)
 from core.guards import own_guard, unlocked_guard
 from core.log import log_event
 from core.schemas import Cursor, Limit, ProjectId, StrictModel, TaskId

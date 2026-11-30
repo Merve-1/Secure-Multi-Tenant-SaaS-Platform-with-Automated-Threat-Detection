@@ -6,7 +6,6 @@ Single-table layout (the tenant is always the partition key):
   Reverse link   PK=USER#<user>   SK=ORG#<org>
   Project        PK=TENANT#<org>  SK=PROJECT#<project>
   Task           PK=TENANT#<org>  SK=TASK#<project>#<task>
-  Audit event    PK=TENANT#<org>  SK=AUDIT#<time>#<id>
   Pending review PK=TENANT#<org>  SK=PENDING#<submitted_at>#<task>
   Approval event PK=TENANT#<org>  SK=APPROVAL#<task>#<time>#<id>
 
@@ -201,16 +200,6 @@ def tx_update(key: dict, expression: str, condition: str, values: dict, names=No
     return {"Update": op}
 
 
-def tx_audit(org_id: str, actor_id: str, action: str, target_id=None, **extra: Any) -> dict:
-    """An audit event: who did what to which object. IDs only, no emails,
-    tokens or request bodies."""
-    ts, event_id = now(), uuid.uuid4().hex
-    item = {"PK": tpk(org_id), "SK": f"AUDIT#{ts}#{event_id}", "entity_type": "audit",
-            "id": event_id, "actor_id": actor_id, "action": action,
-            "outcome": "success", "created_at": ts, **extra}
-    if target_id:
-        item["target_id"] = target_id
-    return tx_put(item)
 
 
 def run_tx(items: list[dict], failures: dict[int, tuple[int, str]]) -> None:

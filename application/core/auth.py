@@ -20,8 +20,8 @@ from typing import Annotated, Any
 from fastapi import Depends, HTTPException, Path, Request
 from fastapi.security import HTTPBearer
 
+from core.audit import record_denied
 from core.db import get_item, member_key
-from core.log import log_denied
 from core.permissions import PERMISSIONS, allows
 
 # Shows the "Authorize" button in /docs. API Gateway already enforces the token,
@@ -73,11 +73,12 @@ def require_member(org_id: OrgId, caller: CallerDep) -> Membership:
     """
     item = get_item(member_key(org_id, caller.user_id))
     if not item or item.get("status", "active") != "active":
-        log_denied("authz.not_member", None, caller.user_id, requested_org=org_id)
+        record_denied("org.access", caller.user_id, "not_a_member", requested_org=org_id)
         raise HTTPException(status_code=404, detail="Organization not found")
     role = item.get("role")
     if role not in PERMISSIONS:
-        log_denied("authz.invalid_role", org_id, caller.user_id, role=str(role))
+        record_denied("org.access", caller.user_id, "invalid_role", org_id=org_id,
+                      role=str(role))
         raise HTTPException(status_code=403, detail="Forbidden")
     return Membership(org_id=org_id, caller=caller, role=role)
 
@@ -88,7 +89,8 @@ Member = Annotated[Membership, Depends(require_member)]
 def require(m: Membership, permission: str) -> None:
     """Raise 403 (and log the attempt) unless the caller's role allows it."""
     if not allows(m.role, permission):
-        log_denied(f"authz.{permission}", m.org_id, m.caller.user_id, role=m.role)
+        record_denied(permission, m.caller.user_id, "insufficient_role", org_id=m.org_id,
+            role=m.role)
         raise HTTPException(status_code=403, detail="Forbidden")
 
 
@@ -112,9 +114,11 @@ def can_modify_task(m: Membership, task: dict, action: str) -> bool:
     return allows(m.role, f"task.{action}_own") and is_task_owner(m, task)
 
 
+
 def require_task_access(m: Membership, task: dict, action: str) -> None:
     """Raise 403 (and log it) unless the caller may modify this task."""
     if not can_modify_task(m, task, action):
-        log_denied(f"authz.task.{action}", m.org_id, m.caller.user_id,
-                   role=m.role, resource_id=task.get("id"))
+        reason = "not_owner" if allows(m.role, f"task.{action}_own") else "insufficient_role"
+        record_denied(f"task.{action}", m.caller.user_id, reason, org_id=m.org_id,
+                      role=m.role, resource_id=task.get("id"))
         raise HTTPException(status_code=403, detail="Forbidden")

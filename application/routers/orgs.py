@@ -16,10 +16,11 @@ from botocore.exceptions import ClientError
 from fastapi import APIRouter, HTTPException, Path, Response
 from pydantic import BaseModel, Field
 
+from core.audit import tx_audit
 from core.auth import CallerDep, Member, require
 from core.db import (MEMBER_PREFIX, PROJECT_PREFIX, get_item, has_items, link_key,
                      member_key, meta_key, now, query_page, run_tx, table, tpk,
-                     tx_audit, tx_delete, tx_put, tx_update)
+                     tx_delete, tx_put, tx_update)
 from core.log import log_event
 from core.permissions import Role
 from core.schemas import Cursor, Limit, StrictModel

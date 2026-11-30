@@ -9,9 +9,10 @@ from enum import Enum
 from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, Field, model_validator
 
+from core.audit import tx_audit
 from core.auth import Member, require
 from core.db import (PROJECT_PREFIX, build_update, get_project_or_404, has_items, now,
-                     project_key, query_page, run_tx, task_prefix, tx_audit, tx_delete,
+                     project_key, query_page, run_tx, task_prefix, tx_delete,
                      tx_put, tx_update)
 from core.log import log_event
 from core.schemas import Cursor, Limit, ProjectId, StrictModel
