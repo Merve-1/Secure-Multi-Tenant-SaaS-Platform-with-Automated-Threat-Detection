@@ -2,6 +2,18 @@ AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
 Description: Multi-Tenant SaaS API
 
+Parameters:
+  WebAclArn:
+    Type: String
+    Default: ''
+    Description: ARN of the CloudFront-scope web ACL from waf.yaml. Empty means no WAF.
+
+Conditions:
+  HasWebAcl: !Not
+    - !Equals
+      - !Ref WebAclArn
+      - ''
+
 Globals:
   Function:
     Timeout: 30
@@ -74,12 +86,12 @@ Resources:
           CognitoJwt:
             IdentitySource: $request.header.Authorization
             JwtConfiguration:
-              issuer: !Sub "https://cognito-idp.${AWS::Region}.amazonaws.com/${UserPool}"
+              issuer: !Sub https://cognito-idp.${AWS::Region}.amazonaws.com/${UserPool}
               audience:
                 - !Ref UserPoolClient
       CorsConfiguration:
         AllowOrigins:
-          - !Sub "https://${SiteDistribution.DomainName}"
+          - !Sub https://${SiteDistribution.DomainName}
         AllowHeaders:
           - Authorization
           - Content-Type
@@ -172,7 +184,6 @@ Resources:
             Auth:
               Authorizer: CognitoJwt
 
-
   MembersFunction:
     Type: AWS::Serverless::Function
     Properties:
@@ -199,7 +210,8 @@ Resources:
   ApiFunctionRole:
     Type: AWS::IAM::Role
     Properties:
-      Description: Execution role of the main API function (everything except adding members)
+      Description: Execution role of the main API function (everything except adding
+        members)
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
         Statement:
@@ -298,8 +310,10 @@ Resources:
           TargetOriginId: site
           ViewerProtocolPolicy: redirect-to-https
           Compress: true
-          AllowedMethods: [GET, HEAD]
-          CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6          # Managed-CachingOptimized
+          AllowedMethods:
+            - GET
+            - HEAD
+          CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6 # Managed-CachingOptimized
           ResponseHeadersPolicyId: 67f7725c-6f97-4210-82d7-5512b31e9d03 # Managed-SecurityHeadersPolicy
 
   SiteBucketPolicy:
@@ -313,10 +327,10 @@ Resources:
             Principal:
               Service: cloudfront.amazonaws.com
             Action: s3:GetObject
-            Resource: !Sub "${SiteBucket.Arn}/*"
+            Resource: !Sub ${SiteBucket.Arn}/*
             Condition:
               StringEquals:
-                AWS:SourceArn: !Sub "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${SiteDistribution}"
+                AWS:SourceArn: !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${SiteDistribution}
   UserPool:
     Type: AWS::Cognito::UserPool
     Properties:
@@ -346,11 +360,11 @@ Resources:
         Owner: merve
         CostCenter: learning
 
-
   MembersFunctionRole:
     Type: AWS::IAM::Role
     Properties:
-      Description: Execution role of the add-member function (the only role that may look users up in Cognito)
+      Description: Execution role of the add-member function (the only role that may
+        look users up in Cognito)
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
         Statement:
@@ -457,10 +471,12 @@ Resources:
           KeyType: HASH
         - AttributeName: SK
           KeyType: RANGE
-      TimeToLiveSpecification:          # only outsider-probe records carry expires_at
+      TimeToLiveSpecification:
+        # only outsider-probe records carry expires_at
         AttributeName: expires_at
         Enabled: true
-      PointInTimeRecoverySpecification: # recover from accidental or malicious deletion
+      PointInTimeRecoverySpecification:
+        # recover from accidental or malicious deletion
         PointInTimeRecoveryEnabled: true
       Tags:
         - Key: Project
@@ -515,24 +531,24 @@ Resources:
             Resource: !GetAtt TrailBucket.Arn
             Condition:
               StringEquals:
-                AWS:SourceArn: !Sub "arn:${AWS::Partition}:cloudtrail:${AWS::Region}:${AWS::AccountId}:trail/saas-dev-trail"
+                AWS:SourceArn: !Sub arn:${AWS::Partition}:cloudtrail:${AWS::Region}:${AWS::AccountId}:trail/saas-dev-trail
           - Sid: CloudTrailWrite
             Effect: Allow
             Principal:
               Service: cloudtrail.amazonaws.com
             Action: s3:PutObject
-            Resource: !Sub "${TrailBucket.Arn}/AWSLogs/${AWS::AccountId}/*"
+            Resource: !Sub ${TrailBucket.Arn}/AWSLogs/${AWS::AccountId}/*
             Condition:
               StringEquals:
                 s3:x-amz-acl: bucket-owner-full-control
-                AWS:SourceArn: !Sub "arn:${AWS::Partition}:cloudtrail:${AWS::Region}:${AWS::AccountId}:trail/saas-dev-trail"
+                AWS:SourceArn: !Sub arn:${AWS::Partition}:cloudtrail:${AWS::Region}:${AWS::AccountId}:trail/saas-dev-trail
           - Sid: DenyInsecureTransport
             Effect: Deny
             Principal: '*'
             Action: s3:*
             Resource:
               - !GetAtt TrailBucket.Arn
-              - !Sub "${TrailBucket.Arn}/*"
+              - !Sub ${TrailBucket.Arn}/*
             Condition:
               Bool:
                 aws:SecureTransport: false
@@ -553,11 +569,181 @@ Resources:
         - Key: Environment
           Value: dev
 
+  ApiDistribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        Comment: saas-dev API behind WAF
+        PriceClass: PriceClass_100
+        HttpVersion: http2
+        WebACLId: !If
+          - HasWebAcl
+          - !Ref WebAclArn
+          - !Ref AWS::NoValue
+        Origins:
+          - Id: api
+            DomainName: !Sub ${HttpApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}
+            CustomOriginConfig:
+              OriginProtocolPolicy: https-only
+              OriginSSLProtocols:
+                - TLSv1.2
+        DefaultCacheBehavior:
+          TargetOriginId: api
+          ViewerProtocolPolicy: https-only
+          AllowedMethods:
+            - GET
+            - HEAD
+            - OPTIONS
+            - PUT
+            - PATCH
+            - POST
+            - DELETE
+          CachedMethods:
+            - GET
+            - HEAD
+          Compress: true
+          CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad
+          OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac
+  ConfigBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      LifecycleConfiguration:
+        Rules:
+          - Id: expire-old-snapshots
+            Status: Enabled
+            ExpirationInDays: 365
+
+  ConfigBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref ConfigBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: ConfigAclCheck
+            Effect: Allow
+            Principal:
+              Service: config.amazonaws.com
+            Action:
+              - s3:GetBucketAcl
+              - s3:ListBucket
+            Resource: !GetAtt ConfigBucket.Arn
+            Condition:
+              StringEquals:
+                AWS:SourceAccount: !Ref AWS::AccountId
+          - Sid: ConfigWrite
+            Effect: Allow
+            Principal:
+              Service: config.amazonaws.com
+            Action: s3:PutObject
+            Resource: !Sub "${ConfigBucket.Arn}/AWSLogs/${AWS::AccountId}/Config/*"
+            Condition:
+              StringEquals:
+                s3:x-amz-acl: bucket-owner-full-control
+                AWS:SourceAccount: !Ref AWS::AccountId
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: '*'
+            Action: s3:*
+            Resource:
+              - !GetAtt ConfigBucket.Arn
+              - !Sub "${ConfigBucket.Arn}/*"
+            Condition:
+              Bool:
+                aws:SecureTransport: false
+
+  ConfigRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: config.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                AWS:SourceAccount: !Ref AWS::AccountId
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWS_ConfigRole
+
+  ConfigRecorder:
+    Type: AWS::Config::ConfigurationRecorder
+    Properties:
+      Name: default
+      RoleARN: !GetAtt ConfigRole.Arn
+      RecordingGroup:
+        AllSupported: false
+        ResourceTypes:
+          - AWS::S3::Bucket
+          - AWS::CloudTrail::Trail
+
+  ConfigDeliveryChannel:
+    Type: AWS::Config::DeliveryChannel
+    DependsOn: ConfigBucketPolicy
+    Properties:
+      Name: default
+      S3BucketName: !Ref ConfigBucket
+
+  RuleS3PublicAccess:
+    Type: AWS::Config::ConfigRule
+    DependsOn: [ConfigRecorder, ConfigDeliveryChannel]
+    Properties:
+      ConfigRuleName: saas-dev-s3-public-access
+      Source:
+        Owner: AWS
+        SourceIdentifier: S3_BUCKET_LEVEL_PUBLIC_ACCESS_PROHIBITED
+      Scope:
+        ComplianceResourceTypes:
+          - AWS::S3::Bucket
+
+  RuleS3Encryption:
+    Type: AWS::Config::ConfigRule
+    DependsOn: [ConfigRecorder, ConfigDeliveryChannel]
+    Properties:
+      ConfigRuleName: saas-dev-s3-encryption
+      Source:
+        Owner: AWS
+        SourceIdentifier: S3_BUCKET_SERVER_SIDE_ENCRYPTION_ENABLED
+      Scope:
+        ComplianceResourceTypes:
+          - AWS::S3::Bucket
+
+  RuleCloudTrailEnabled:
+    Type: AWS::Config::ConfigRule
+    DependsOn: [ConfigRecorder, ConfigDeliveryChannel]
+    Properties:
+      ConfigRuleName: saas-dev-cloudtrail-enabled
+      Source:
+        Owner: AWS
+        SourceIdentifier: CLOUD_TRAIL_ENABLED
+
+  RuleCloudTrailValidation:
+    Type: AWS::Config::ConfigRule
+    DependsOn: [ConfigRecorder, ConfigDeliveryChannel]
+    Properties:
+      ConfigRuleName: saas-dev-cloudtrail-log-validation
+      Source:
+        Owner: AWS
+        SourceIdentifier: CLOUD_TRAIL_LOG_FILE_VALIDATION_ENABLED
 
 Outputs:
   ApiUrl:
     Description: API Gateway endpoint URL
-    Value: !Sub "https://${HttpApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/"
+    Value: !Sub https://${HttpApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/
 
   UserPoolId:
     Description: Cognito User Pool ID
@@ -566,14 +752,14 @@ Outputs:
   UserPoolClientId:
     Description: Cognito App Client ID
     Value: !Ref UserPoolClient
-    
+
   TableName:
     Description: DynamoDB table name
     Value: !Ref MainTable
-  
+
   SiteUrl:
     Description: Frontend URL
-    Value: !Sub "https://${SiteDistribution.DomainName}"
+    Value: !Sub https://${SiteDistribution.DomainName}
 
   SiteBucketName:
     Description: Frontend bucket
@@ -594,7 +780,15 @@ Outputs:
   MembersFunctionRoleName:
     Description: Role of the add-member function
     Value: !Ref MembersFunctionRole
-  
+
   MembersLogGroupName:
     Description: Members log group
     Value: !Ref MembersLogGroup
+
+  ApiProtectedUrl:
+    Description: API URL through CloudFront and WAF
+    Value: !Sub https://${ApiDistribution.DomainName}/
+  
+  ConfigBucketName:
+    Description: AWS Config snapshot bucket
+    Value: !Ref ConfigBucket

@@ -18,8 +18,12 @@ Security tasks:
 - Remove unnecessary permissions and restrict access to required AWS resources.
 - Confirm encryption at rest for supported resources, including S3 and DynamoDB.
 - Evaluate AWS KMS customer-managed keys where additional control is required.
-- Use AWS Secrets Manager only when the application needs to store sensitive
-      credentials or secrets.
+- Use AWS Secrets Manager only when the application needs to store sensitive credentials or secrets.
+
+![alt text](../images/iamTest1.png)
+![alt text](../images/iamTest2.png)
+![alt text](../images/iamTest3.png)
+![alt text](../images/iamTest4.png)
 
 
 ### Step 2: API and Infrastructure Security Review
@@ -46,6 +50,8 @@ The HTTP API configuration in `template.yaml` includes:
 - Default API throttling:
   - Burst limit: 20 requests.
   - Rate limit: 10 requests per second.
+
+![alt text](../images/cloudTrail.png)
 
 ### Configuration Location
 

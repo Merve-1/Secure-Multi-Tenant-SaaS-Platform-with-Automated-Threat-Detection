@@ -4,6 +4,7 @@ version = 0.1
 
 [default.global.parameters]
 stack_name = "sam-fastapi"
+region = "eu-north-1"
 
 [default.build.parameters]
 cached = true
@@ -18,6 +19,8 @@ capabilities = "CAPABILITY_IAM"
 confirm_changeset = true
 resolve_s3 = true
 
+[default.deploy.parameters.parameter_overrides]
+WebAclArn = "arn:aws:wafv2:us-east-1:002581114746:global/webacl/saas-dev-waf/3d0741e1-7474-45e8-8376-bb7e635721be"
 [default.package.parameters]
 resolve_s3 = true
 
