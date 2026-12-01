@@ -96,32 +96,11 @@ Resources:
     Properties:
       CodeUri: application/
       Handler: app.handler
+      Role: !GetAtt ApiFunctionRole.Arn
       Environment:
         Variables:
           TABLE_NAME: !Ref MainTable
-          USER_POOL_ID: !Ref UserPool
           AUDIT_TABLE_NAME: !Ref AuditTable
-      Policies:
-        - Version: '2012-10-17'
-          Statement:
-            - Effect: Allow
-              Action:
-                - dynamodb:GetItem
-                - dynamodb:PutItem
-                - dynamodb:UpdateItem
-                - dynamodb:DeleteItem
-                - dynamodb:Query
-              Resource:
-                - !GetAtt MainTable.Arn
-            - Effect: Allow          # audit table: append and read only
-              Action:
-                - dynamodb:PutItem
-                - dynamodb:Query
-              Resource:
-                - !GetAtt AuditTable.Arn
-            - Effect: Allow
-              Action: cognito-idp:AdminGetUser
-              Resource: !GetAtt UserPool.Arn      
       LoggingConfig:
         LogFormat: JSON
         LogGroup: !Ref FastApiLogGroup
@@ -144,13 +123,20 @@ Resources:
             ApiId: !Ref HttpApi
             Path: /openapi.json
             Method: GET
-        
         Root:
           Type: HttpApi
           Properties:
             ApiId: !Ref HttpApi
             Path: /
             Method: GET
+            Auth:
+              Authorizer: CognitoJwt
+        CreateOrg:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /orgs
+            Method: POST
             Auth:
               Authorizer: CognitoJwt
         ProxyGet:
@@ -185,10 +171,92 @@ Resources:
             Method: DELETE
             Auth:
               Authorizer: CognitoJwt
+
+
+  MembersFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: application/
+      Handler: app.handler
+      Role: !GetAtt MembersFunctionRole.Arn
+      Environment:
+        Variables:
+          TABLE_NAME: !Ref MainTable
+          AUDIT_TABLE_NAME: !Ref AuditTable
+          USER_POOL_ID: !Ref UserPool
+      LoggingConfig:
+        LogFormat: JSON
+        LogGroup: !Ref MembersLogGroup
+      Events:
+        AddMember:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /orgs/{org_id}/members
+            Method: POST
+            Auth:
+              Authorizer: CognitoJwt
+  ApiFunctionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      Description: Execution role of the main API function (everything except adding members)
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: api-function
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: WriteOwnLogsOnly
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !GetAtt FastApiLogGroup.Arn
+              - Sid: XRayTraces
+                Effect: Allow
+                Action:
+                  - xray:PutTraceSegments
+                  - xray:PutTelemetryRecords
+                Resource: '*'
+              - Sid: MainTableItemOperations
+                Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:UpdateItem
+                  - dynamodb:DeleteItem
+                  - dynamodb:Query
+                Resource: !GetAtt MainTable.Arn
+              - Sid: AuditTableAppendAndRead
+                Effect: Allow
+                Action:
+                  - dynamodb:PutItem
+                  - dynamodb:Query
+                Resource: !GetAtt AuditTable.Arn
+      Tags:
+        - Key: Project
+          Value: multi-tenant-saas
+        - Key: Environment
+          Value: dev
+        - Key: Owner
+          Value: merve
+        - Key: CostCenter
+          Value: learning
   ApiAccessLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
       LogGroupName: /saas/dev/api-access
+      RetentionInDays: 7
+  MembersLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /saas/dev/members
       RetentionInDays: 7
   SiteBucket:
     Type: AWS::S3::Bucket
@@ -278,6 +346,62 @@ Resources:
         Owner: merve
         CostCenter: learning
 
+
+  MembersFunctionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      Description: Execution role of the add-member function (the only role that may look users up in Cognito)
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: members-function
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: WriteOwnLogsOnly
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !GetAtt MembersLogGroup.Arn
+              - Sid: XRayTraces
+                Effect: Allow
+                Action:
+                  - xray:PutTraceSegments
+                  - xray:PutTelemetryRecords
+                Resource: '*'
+              - Sid: MainTableNoDelete
+                Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:UpdateItem
+                  - dynamodb:Query
+                Resource: !GetAtt MainTable.Arn
+              - Sid: AuditTableAppendOnly
+                Effect: Allow
+                Action:
+                  - dynamodb:PutItem
+                Resource: !GetAtt AuditTable.Arn
+              - Sid: LookUpUserByEmail
+                Effect: Allow
+                Action:
+                  - cognito-idp:AdminGetUser
+                Resource: !GetAtt UserPool.Arn
+      Tags:
+        - Key: Project
+          Value: multi-tenant-saas
+        - Key: Environment
+          Value: dev
+        - Key: Owner
+          Value: merve
+        - Key: CostCenter
+          Value: learning
   UserPoolClient:
     Type: AWS::Cognito::UserPoolClient
     Properties:
@@ -347,6 +471,87 @@ Resources:
           Value: merve
         - Key: CostCenter
           Value: learning
+  TrailBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      VersioningConfiguration:
+        Status: Enabled
+      LifecycleConfiguration:
+        Rules:
+          - Id: expire-old-logs
+            Status: Enabled
+            ExpirationInDays: 365
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 30
+      Tags:
+        - Key: Project
+          Value: multi-tenant-saas
+        - Key: Environment
+          Value: dev
+
+  TrailBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref TrailBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: CloudTrailAclCheck
+            Effect: Allow
+            Principal:
+              Service: cloudtrail.amazonaws.com
+            Action: s3:GetBucketAcl
+            Resource: !GetAtt TrailBucket.Arn
+            Condition:
+              StringEquals:
+                AWS:SourceArn: !Sub "arn:${AWS::Partition}:cloudtrail:${AWS::Region}:${AWS::AccountId}:trail/saas-dev-trail"
+          - Sid: CloudTrailWrite
+            Effect: Allow
+            Principal:
+              Service: cloudtrail.amazonaws.com
+            Action: s3:PutObject
+            Resource: !Sub "${TrailBucket.Arn}/AWSLogs/${AWS::AccountId}/*"
+            Condition:
+              StringEquals:
+                s3:x-amz-acl: bucket-owner-full-control
+                AWS:SourceArn: !Sub "arn:${AWS::Partition}:cloudtrail:${AWS::Region}:${AWS::AccountId}:trail/saas-dev-trail"
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: '*'
+            Action: s3:*
+            Resource:
+              - !GetAtt TrailBucket.Arn
+              - !Sub "${TrailBucket.Arn}/*"
+            Condition:
+              Bool:
+                aws:SecureTransport: false
+
+  Trail:
+    Type: AWS::CloudTrail::Trail
+    DependsOn: TrailBucketPolicy
+    Properties:
+      TrailName: saas-dev-trail
+      S3BucketName: !Ref TrailBucket
+      IsLogging: true
+      IsMultiRegionTrail: true
+      IncludeGlobalServiceEvents: true
+      EnableLogFileValidation: true
+      Tags:
+        - Key: Project
+          Value: multi-tenant-saas
+        - Key: Environment
+          Value: dev
 
 
 Outputs:
@@ -381,3 +586,15 @@ Outputs:
   AuditTableName:
     Description: Audit table name
     Value: !Ref AuditTable
+
+  ApiFunctionRoleName:
+    Description: Role of the main API function
+    Value: !Ref ApiFunctionRole
+
+  MembersFunctionRoleName:
+    Description: Role of the add-member function
+    Value: !Ref MembersFunctionRole
+  
+  MembersLogGroupName:
+    Description: Members log group
+    Value: !Ref MembersLogGroup
