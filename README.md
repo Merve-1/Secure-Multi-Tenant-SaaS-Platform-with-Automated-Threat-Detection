@@ -6,7 +6,7 @@ A serverless, multi-tenant SaaS platform built on AWS, designed to provide secur
 
 This project aims to build a secure and cost-conscious AWS solution that combines multi-tenant application management with cloud security monitoring, automated alerts, and incident tracking.
 
-<img width="1492" height="1072" alt="SaaS Arc drawio" src="https://github.com/user-attachments/assets/60f7921b-5b18-41d9-a243-10c822ab50b3" />
+<img width="1492" height="1072" alt="SaaS Arc drawio" src="https://github.com/user-attachments/assets/6327e91a-8825-4b58-989f-93974aff77a0" />
 
 ## Key Features
 
