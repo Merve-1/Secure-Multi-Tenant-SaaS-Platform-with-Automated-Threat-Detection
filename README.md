@@ -37,11 +37,14 @@ For the complete project requirements, system architecture, security requirement
 
 **[Read the Full Project Documentation on GitBook](https://merve.gitbook.io/merve-docs/aws/secure-multi-tenant-saas-platform-with-automated-threat-detection)**
 
-## Project Status
+## Sequence Diagram 
 
-**Current Status:** Planning and Documentation
+<img width="1575" height="1194" alt="SaaS Arc-Page-3 drawio" src="https://github.com/user-attachments/assets/e936fbe8-25cc-40b8-ac0c-2a07ba85e69f" />
 
-Implementation details, the solution architecture diagram, deployment instructions, and test results will be added as development progresses.
+<img width="2007" height="2137" alt="SaaS Arc-Page-2 drawio" src="https://github.com/user-attachments/assets/fab8e2d2-6aac-4e80-bfe0-f053af4373ac" />
+
+
+
 
 ## Budget
 
