@@ -14,9 +14,8 @@ import inspect
 
 import pytest
 from fastapi import HTTPException
-from fastapi.routing import APIRoute
+from fastapi.routing import APIRoute, iter_route_contexts 
 from starlette.requests import Request
-
 import core.auth as auth
 from app import app
 from core.auth import (Caller, Membership, can_modify_task, get_caller, require,
@@ -152,11 +151,12 @@ IDENTITY_ONLY = {("GET", "/me"), ("GET", "/orgs"), ("POST", "/orgs")}
 
 
 def api_routes():
-    for route in app.routes:
-        if isinstance(route, APIRoute):
-            for method in route.methods:
-                yield method, route.path, route
+    for context in iter_route_contexts(app.routes):
+        route = context.original_route
 
+        if isinstance(route, APIRoute):
+            for method in context.methods:
+                yield method, context.path, route
 
 def dependency_calls(dependant):
     for dep in dependant.dependencies:

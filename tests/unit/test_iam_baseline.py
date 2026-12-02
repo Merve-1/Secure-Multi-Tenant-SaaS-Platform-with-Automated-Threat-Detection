@@ -100,14 +100,49 @@ def test_every_function_has_its_own_explicit_role(resources):
     assert len(set(used)) == len(used), "two functions share one role"
 
 
-def test_roles_have_no_managed_policies_and_trust_only_lambda(resources):
-    for name, role in of_type(resources, "AWS::IAM::Role").items():
+def test_lambda_roles_have_no_managed_policies_and_trust_only_lambda(resources):
+    functions = of_type(resources, "AWS::Serverless::Function")
+    roles = of_type(resources, "AWS::IAM::Role")
+
+    lambda_role_ids = {
+        role_logical_id(fn)
+        for fn in functions.values()
+    }
+
+    for name in lambda_role_ids:
+        role = roles[name]
         props = role["Properties"]
-        assert "ManagedPolicyArns" not in props, f"{name} attaches managed policies"
-        for statement in as_list(props["AssumeRolePolicyDocument"]["Statement"]):
-            assert statement["Principal"] == {"Service": "lambda.amazonaws.com"}, name
 
+        assert "ManagedPolicyArns" not in props, (
+            f"{name} attaches managed policies"
+        )
 
+        for statement in as_list(
+            props["AssumeRolePolicyDocument"]["Statement"]
+        ):
+            assert statement["Principal"] == {
+                "Service": "lambda.amazonaws.com"
+            }, name
+def test_config_role_trusts_only_aws_config(resources):
+    roles = of_type(resources, "AWS::IAM::Role")
+
+    role = roles["ConfigRole"]
+    props = role["Properties"]
+
+    statements = as_list(
+        props["AssumeRolePolicyDocument"]["Statement"]
+    )
+
+    assert statements
+    for statement in statements:
+        assert statement["Principal"] == {
+            "Service": "config.amazonaws.com"
+        }
+
+    assert (
+        "arn:aws:iam::aws:policy/service-role/AWS_ConfigRole"
+        in props["ManagedPolicyArns"]
+    )
 # -------------------------------------------------------- actions and resources
 def test_no_wildcard_actions(resources):
     for role, statement in roles_and_statements(resources):

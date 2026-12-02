@@ -7,7 +7,24 @@ Parameters:
     Type: String
     Default: ''
     Description: ARN of the CloudFront-scope web ACL from waf.yaml. Empty means no WAF.
-
+  AlertEmail:
+    Type: String
+    Description: Address that receives security incident emails
+  DetectAuthzCount:
+    Type: Number
+    Default: 5
+  DetectAuthzWindowSeconds:
+    Type: Number
+    Default: 300
+  DetectProbeCount:
+    Type: Number
+    Default: 5
+  DetectProbeWindowSeconds:
+    Type: Number
+    Default: 600
+  DetectProbeOrgs:
+    Type: Number
+    Default: 3
 Conditions:
   HasWebAcl: !Not
     - !Equals
@@ -471,6 +488,8 @@ Resources:
           KeyType: HASH
         - AttributeName: SK
           KeyType: RANGE
+      StreamSpecification:
+        StreamViewType: NEW_IMAGE
       TimeToLiveSpecification:
         # only outsider-probe records carry expires_at
         AttributeName: expires_at
@@ -740,6 +759,144 @@ Resources:
         Owner: AWS
         SourceIdentifier: CLOUD_TRAIL_LOG_FILE_VALIDATION_ENABLED
 
+  IncidentTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: saas-dev-incidents
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      TimeToLiveSpecification:          # only the dedupe markers carry expires_at
+        AttributeName: expires_at
+        Enabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      Tags:
+        - Key: Project
+          Value: multi-tenant-saas
+        - Key: Environment
+          Value: dev
+
+  IncidentTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: saas-dev-incidents
+      KmsMasterKeyId: alias/aws/sns
+      Tags:
+        - Key: Project
+          Value: multi-tenant-saas
+        - Key: Environment
+          Value: dev
+
+  IncidentEmailSubscription:
+    Type: AWS::SNS::Subscription
+    Properties:
+      TopicArn: !Ref IncidentTopic
+      Protocol: email
+      Endpoint: !Ref AlertEmail
+
+  DetectorLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /saas/dev/detector
+      RetentionInDays: 7
+
+  DetectorRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: detector
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: OwnLogs
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !GetAtt DetectorLogGroup.Arn
+              - Sid: Tracing
+                Effect: Allow
+                Action:
+                  - xray:PutTraceSegments
+                  - xray:PutTelemetryRecords
+                Resource: '*'
+              - Sid: ReadAuditStream
+                Effect: Allow
+                Action:
+                  - dynamodb:DescribeStream
+                  - dynamodb:GetRecords
+                  - dynamodb:GetShardIterator
+                  - dynamodb:ListStreams
+                Resource: !GetAtt AuditTable.StreamArn
+              - Sid: ReadAuditTable
+                Effect: Allow
+                Action: dynamodb:Query
+                Resource: !GetAtt AuditTable.Arn
+              - Sid: WriteIncidents
+                Effect: Allow
+                Action:
+                  - dynamodb:PutItem
+                  - dynamodb:GetItem
+                  - dynamodb:UpdateItem
+                Resource: !GetAtt IncidentTable.Arn
+              - Sid: SendAlert
+                Effect: Allow
+                Action: sns:Publish
+                Resource: !Ref IncidentTopic
+
+  DetectorFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: application/
+      Handler: detector.handler
+      Role: !GetAtt DetectorRole.Arn
+      Timeout: 60
+      MemorySize: 256
+      Environment:
+        Variables:
+          AUDIT_TABLE_NAME: !Ref AuditTable
+          INCIDENT_TABLE_NAME: !Ref IncidentTable
+          INCIDENT_TOPIC_ARN: !Ref IncidentTopic
+          DETECT_AUTHZ_COUNT: !Ref DetectAuthzCount
+          DETECT_AUTHZ_WINDOW_SECONDS: !Ref DetectAuthzWindowSeconds
+          DETECT_PROBE_COUNT: !Ref DetectProbeCount
+          DETECT_PROBE_WINDOW_SECONDS: !Ref DetectProbeWindowSeconds
+          DETECT_PROBE_ORGS: !Ref DetectProbeOrgs
+      LoggingConfig:
+        LogFormat: JSON
+        LogGroup: !Ref DetectorLogGroup
+      Events:
+        AuditStream:
+          Type: DynamoDB
+          Properties:
+            Stream: !GetAtt AuditTable.StreamArn
+            StartingPosition: LATEST
+            BatchSize: 10
+            MaximumBatchingWindowInSeconds: 5
+            MaximumRetryAttempts: 3
+            MaximumRecordAgeInSeconds: 3600
+            FunctionResponseTypes:
+              - ReportBatchItemFailures
+            FilterCriteria:
+              Filters:
+                - Pattern: '{"eventName":["INSERT"],"dynamodb":{"NewImage":{"outcome":{"S":["denied"]}}}}'
+
 Outputs:
   ApiUrl:
     Description: API Gateway endpoint URL
@@ -792,3 +949,11 @@ Outputs:
   ConfigBucketName:
     Description: AWS Config snapshot bucket
     Value: !Ref ConfigBucket
+    
+  IncidentTableName:
+    Description: Security incident table
+    Value: !Ref IncidentTable
+
+  IncidentTopicArn:
+    Description: Security incident SNS topic
+    Value: !Ref IncidentTopic
