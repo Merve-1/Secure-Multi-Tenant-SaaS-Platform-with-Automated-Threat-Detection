@@ -39,13 +39,12 @@ For the complete project requirements, system architecture, security requirement
 
 ## Sequence Diagram 
 ### User Flow
+
 <img width="2007" height="2137" alt="SaaS Arc-Page-2 drawio" src="https://github.com/user-attachments/assets/fab8e2d2-6aac-4e80-bfe0-f053af4373ac" />
+
 ### Security Flow
+
 <img width="1575" height="1194" alt="SaaS Arc-Page-3 drawio" src="https://github.com/user-attachments/assets/e936fbe8-25cc-40b8-ac0c-2a07ba85e69f" />
 
 
-
-## Budget
-
-The project targets an AWS development and testing budget of **$50 USD or less**. This is a budget target, not a guaranteed spending limit.
 
