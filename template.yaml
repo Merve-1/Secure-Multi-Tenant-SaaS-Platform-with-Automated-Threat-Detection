@@ -896,7 +896,90 @@ Resources:
             FilterCriteria:
               Filters:
                 - Pattern: '{"eventName":["INSERT"],"dynamodb":{"NewImage":{"outcome":{"S":["denied"]}}}}'
+  GuardDutyDetector:            
+    Type: AWS::GuardDuty::Detector
+    Properties:
+      Enable: true
+      FindingPublishingFrequency: FIFTEEN_MINUTES
+      Tags:
+        - Key: Project
+          Value: multi-tenant-saas
+        - Key: Environment
+          Value: dev
 
+  SecurityEventsLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /saas/dev/security-events
+      RetentionInDays: 7
+
+  SecurityEventsRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: security-events
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: OwnLogs
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !GetAtt SecurityEventsLogGroup.Arn
+              - Sid: Tracing
+                Effect: Allow
+                Action:
+                  - xray:PutTraceSegments
+                  - xray:PutTelemetryRecords
+                Resource: '*'
+              - Sid: WriteIncidents
+                Effect: Allow
+                Action:
+                  - dynamodb:PutItem
+                  - dynamodb:GetItem
+                  - dynamodb:UpdateItem
+                Resource: !GetAtt IncidentTable.Arn
+              - Sid: SendAlert
+                Effect: Allow
+                Action: sns:Publish
+                Resource: !Ref IncidentTopic
+
+  SecurityEventsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: application/
+      Handler: security_events.handler
+      Role: !GetAtt SecurityEventsRole.Arn
+      Timeout: 30
+      MemorySize: 256
+      Environment:
+        Variables:
+          INCIDENT_TABLE_NAME: !Ref IncidentTable
+          INCIDENT_TOPIC_ARN: !Ref IncidentTopic
+      LoggingConfig:
+        LogFormat: JSON
+        LogGroup: !Ref SecurityEventsLogGroup
+      Events:
+        SecurityFindings:
+          Type: EventBridgeRule
+          Properties:
+            Pattern:
+              source:
+                - aws.guardduty
+                - saas.synthetic    
+              detail-type:
+                - GuardDuty Finding
+              detail:
+                severity:
+                  - numeric: [">=", 4]
 Outputs:
   ApiUrl:
     Description: API Gateway endpoint URL

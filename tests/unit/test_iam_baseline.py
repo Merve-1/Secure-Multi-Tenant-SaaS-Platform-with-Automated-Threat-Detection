@@ -21,10 +21,15 @@ yaml = pytest.importorskip("yaml")
 TEMPLATE = Path(__file__).resolve().parents[2] / "template.yaml"
 pytestmark = pytest.mark.skipif(not TEMPLATE.exists(), reason="template.yaml not found")
 
-ALLOWED_SERVICES = {"dynamodb", "logs", "xray", "cognito-idp"}
-ALLOWED_DYNAMODB = {"dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem",
-                    "dynamodb:DeleteItem", "dynamodb:Query"}
-AUDIT_ALLOWED = {"dynamodb:PutItem", "dynamodb:Query"}
+ALLOWED_SERVICES = {"cognito-idp", "dynamodb", "logs", "xray", "sns"}
+
+STREAM_READ = {"dynamodb:DescribeStream", "dynamodb:GetRecords",
+               "dynamodb:GetShardIterator", "dynamodb:ListStreams"}
+
+ALLOWED_DYNAMODB = {"dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query",
+                    "dynamodb:UpdateItem", "dynamodb:DeleteItem"} | STREAM_READ
+
+AUDIT_ALLOWED = {"dynamodb:PutItem", "dynamodb:Query"} | STREAM_READ
 LOG_ALLOWED = {"logs:CreateLogStream", "logs:PutLogEvents"}
 SECRET_LIKE = re.compile(r"(SECRET|PASSWORD|TOKEN|API_?KEY|PRIVATE)", re.IGNORECASE)
 
@@ -249,3 +254,16 @@ def test_tables_use_default_encryption_on_purpose(resources):
     # If you adopt a customer-managed key, change this test and the baseline together.
     for name in ("MainTable", "AuditTable"):
         assert "SSESpecification" not in resources[name]["Properties"], name
+
+def test_sns_publish_is_limited_to_the_incident_topic(resources):
+    for role, statement in roles_and_statements(resources):
+        if any(a.startswith("sns:") for a in actions_of(statement)):
+            assert actions_of(statement) == {"sns:Publish"}, role
+            assert mentions(statement, "IncidentTopic"), \
+                f"{role} may publish to something other than the incident topic"
+
+def test_only_the_detector_reads_the_audit_stream(resources):
+    for role, statement in roles_and_statements(resources):
+        if actions_of(statement) & STREAM_READ:
+            assert role == "DetectorRole", f"{role} may read the audit stream"
+            assert "StreamArn" in json.dumps(statement["Resource"])
