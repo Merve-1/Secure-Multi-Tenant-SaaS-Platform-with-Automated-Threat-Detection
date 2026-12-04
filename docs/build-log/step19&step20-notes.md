@@ -10,11 +10,54 @@
 - Review optional AWS Security Hub integration.
 - Perform the first AWS billing review to monitor project costs.
 
-**Output:** Integrated GuardDuty with EventBridge and the Incident Lambda, validated automated security event processing, and established CloudWatch monitoring.
+#### 1. Amazon GuardDuty: Threat Detection
 
-![alt text](../images/listGuarddutyDetectors.png)
-![alt text](../images/guarddutyTestCases.png)
-![alt text](../images/pytestAfterGuardduty.png)
-![alt text](../images/guarddutyScript.png)
-![alt text](../images/incident1.png)
-![alt text](../images/incident2.png)
+- GuardDuty detector configuration.
+- GuardDuty sample findings and test cases.
+- Automated GuardDuty testing using scripts.
+
+![GuardDuty Detectors](../images/listGuarddutyDetectors.png)
+
+![GuardDuty Test Cases](../images/guarddutyTestCases.png)
+
+![GuardDuty Testing Results](../images/pytestAfterGuardduty.png)
+
+![GuardDuty Testing Script](../images/guarddutyScript.png)
+
+![Incident Response 1](../images/incident1.png)
+
+![Incident Response 2](../images/incident2.png)
+
+#### 2. Notifications
+
+- SNS email subscription confirmation.
+
+![SNS Confirmation](../images/SNSconfirmation.png)
+
+![SNS Confirmation](../images/SNSconfirmation1.png)
+
+#### 3. AWS Security Hub
+
+- Security Hub availability and configuration.
+- Security Hub enablement.
+- Security Hub test cases.
+
+![Security Hub Check](../images/checkSecurityHub.png)
+
+![Security Hub Enablement](../images/enableSecurityHub.png)
+
+![Security Hub Test Cases](../images/securityHubTestCases.png)
+
+#### 4. CloudWatch Monitoring
+
+- Validate CloudWatch alarms for monitoring errors and failed processing.
+
+![CloudWatch Alarms Test](../images/alaramsTest.png)
+
+#### 5. AWS Budget & Cost Monitoring
+
+- Review the AWS Budget summary and monitor project spending.
+
+![AWS Budget Summary](../images/budgetSummary0.png)
+
+![AWS Budget Summary](../images/budgetSummary.png)

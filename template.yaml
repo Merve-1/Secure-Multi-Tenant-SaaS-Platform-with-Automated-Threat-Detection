@@ -25,11 +25,16 @@ Parameters:
   DetectProbeOrgs:
     Type: Number
     Default: 3
+  EnableSecurityHub:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['true', 'false']
 Conditions:
   HasWebAcl: !Not
     - !Equals
       - !Ref WebAclArn
       - ''
+  SecurityHubOn: !Equals [!Ref EnableSecurityHub, 'true']
 
 Globals:
   Function:
@@ -475,6 +480,8 @@ Resources:
       Precedence: 3
   AuditTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
       TableName: saas-dev-audit
       BillingMode: PAY_PER_REQUEST
@@ -980,6 +987,206 @@ Resources:
               detail:
                 severity:
                   - numeric: [">=", 4]
+  AlarmTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: saas-dev-alarms
+      Tags:
+        - Key: Project
+          Value: multi-tenant-saas
+        - Key: Environment
+          Value: dev
+
+  AlarmEmailSubscription:
+    Type: AWS::SNS::Subscription
+    Properties:
+      TopicArn: !Ref AlarmTopic
+      Protocol: email
+      Endpoint: !Ref AlertEmail
+
+  DetectorFailureFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref DetectorLogGroup
+      FilterPattern: '{ $.message = "detector_failed" }'
+      MetricTransformations:
+        - MetricNamespace: Saas/Operations
+          MetricName: DetectorFailedRecords
+          MetricValue: '1'
+          DefaultValue: 0
+
+  ApiAuditWriteFailureFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref FastApiLogGroup
+      FilterPattern: '{ $.message = "audit_write_failed" }'
+      MetricTransformations:
+        - MetricNamespace: Saas/Operations
+          MetricName: AuditWriteFailures
+          MetricValue: '1'
+          DefaultValue: 0
+
+  MembersAuditWriteFailureFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref MembersLogGroup
+      FilterPattern: '{ $.message = "audit_write_failed" }'
+      MetricTransformations:
+        - MetricNamespace: Saas/Operations
+          MetricName: AuditWriteFailures
+          MetricValue: '1'
+          DefaultValue: 0
+  FastApiErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: saas-dev-fastapi-errors
+      AlarmDescription: FastApiFunction crashed (unhandled error)
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref FastApiFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlarmTopic
+
+  MembersErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: saas-dev-members-errors
+      AlarmDescription: MembersFunction crashed (unhandled error)
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref MembersFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlarmTopic
+
+  DetectorErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: saas-dev-detector-errors
+      AlarmDescription: DetectorFunction crashed (unhandled error)
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref DetectorFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlarmTopic
+
+  SecurityEventsErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: saas-dev-security-events-errors
+      AlarmDescription: SecurityEventsFunction failed (an incident email may be missing)
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref SecurityEventsFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlarmTopic
+
+  Api5xxAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: saas-dev-api-5xx
+      AlarmDescription: The API returned 3 or more 5xx responses in 5 minutes
+      Namespace: AWS/ApiGateway
+      MetricName: 5xx
+      Dimensions:
+        - Name: ApiId
+          Value: !Ref HttpApi
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 3
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlarmTopic
+
+  DetectorIteratorAgeAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: saas-dev-detector-iterator-age
+      AlarmDescription: The detector is more than 5 minutes behind the audit stream
+      Namespace: AWS/Lambda
+      MetricName: IteratorAge
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref DetectorFunction
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 300000
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlarmTopic
+
+  DetectorFailedRecordsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: saas-dev-detector-failed-records
+      AlarmDescription: The detector could not process an audit record
+      Namespace: Saas/Operations
+      MetricName: DetectorFailedRecords
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlarmTopic
+
+  AuditWriteFailuresAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: saas-dev-audit-write-failures
+      AlarmDescription: A denied attempt could not be written to the audit table
+      Namespace: Saas/Operations
+      MetricName: AuditWriteFailures
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlarmTopic
+  SecurityHub:
+    Type: AWS::SecurityHub::Hub
+    Condition: SecurityHubOn
+    Properties:
+      EnableDefaultStandards: false
+
 Outputs:
   ApiUrl:
     Description: API Gateway endpoint URL
@@ -1040,3 +1247,6 @@ Outputs:
   IncidentTopicArn:
     Description: Security incident SNS topic
     Value: !Ref IncidentTopic
+  AlarmTopicArn:
+    Description: Operational alarm SNS topic
+    Value: !Ref AlarmTopic

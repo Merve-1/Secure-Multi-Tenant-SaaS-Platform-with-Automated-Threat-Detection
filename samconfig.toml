@@ -20,7 +20,8 @@ confirm_changeset = true
 resolve_s3 = true
 
 [default.deploy.parameters.parameter_overrides]
-WebAclArn = "arn:aws:wafv2:us-east-1:002581114746:global/webacl/saas-dev-waf/3d0741e1-7474-45e8-8376-bb7e635721be"
+AlertEmail = "marwa.alazaab@gmail.com"
+EnableSecurityHub = "false"
 [default.package.parameters]
 resolve_s3 = true
 
