@@ -1,11 +1,11 @@
-## 19. Security Testing, Validation & Final Cost Review
+## Security Testing, Validation & Final Cost Review
 
 - Security tests: expired/missing tokens, cross-tenant access on every operation, role restrictions, invalid transitions
 - WAF and validation tests, verify audit records, incident demo, check CloudTrail and Config findings
 
 The final phase focused on validating the security controls implemented throughout the Secure Multi-Tenant SaaS Platform. Testing covered authentication, tenant isolation, authorization, input validation, security monitoring, audit logging, and incident detection and notification.
 
-### 19.1 Application Security Testing
+### Application Security Testing
 
 The application security test suite covered the following scenarios:
 
@@ -16,7 +16,7 @@ The application security test suite covered the following scenarios:
 - **Input Validation:** Test malformed requests, unauthorized fields, and invalid input payloads.
 - **API Security:** Validate request handling and confirm that unauthorized operations are denied.
 
-### 19.2 Infrastructure & Security Control Validation
+### Infrastructure & Security Control Validation
 
 Additional testing was performed to verify that the AWS security controls operated as expected:
 
@@ -28,7 +28,7 @@ Additional testing was performed to verify that the AWS security controls operat
 - **Incident Detection:** Generate simulated security events and verify that detection rules identify suspicious activity.
 - **Security Notifications:** Validate incident notification delivery through Amazon SNS.
 
-### 19.3 Security Testing Evidence
+### Security Testing Evidence
 
 The following screenshots document the application security tests and their results.
 
@@ -50,7 +50,7 @@ The following screenshots document the application security tests and their resu
 
 ![Security Test Cases](../images/testCases00.png)
 
-![Cross-Tenant Probe Test Cases](../images/crossTenanatProbesTestCase.png)
+![Cross-Tenant Probe Test Cases](../images/crossTenantProbesTestCase.png)
 
 **Security Findings and Incident Detection**
 
@@ -76,7 +76,7 @@ The final automated test execution was used to verify the implemented applicatio
 
 ![Additional Final Pytest Results](../images/pytestfinal0.png)
 
-### 19.4 Final AWS Cost Review
+### Final AWS Cost Review
 
 A final AWS billing review was conducted after completing the project and removing the deployed infrastructure.
 
@@ -93,7 +93,7 @@ The final cost reflects the AWS charges recorded for the project during its deve
 
 ![Final AWS Project Cost](../images/finalCost.png)
 
-### 19.5 Project Completion
+### Project Completion
 
 The project concluded with the completion of its security testing, monitoring validation, incident demonstration, and final cost review.
 
