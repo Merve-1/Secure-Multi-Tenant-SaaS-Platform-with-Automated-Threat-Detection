@@ -58,7 +58,7 @@ The following screenshots document the application security tests and their resu
 
 ![Incident Detection Demonstration](../images/demoIncidents.png)
 
-![Detected Security Incidents](../images/securityIncidnetsScreen.png)
+![Detected Security Incidents](../images/securityIncidentsScreen.png)
 
 **Audit Logging and Notifications**
 
