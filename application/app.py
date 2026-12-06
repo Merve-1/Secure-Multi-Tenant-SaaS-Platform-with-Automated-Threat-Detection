@@ -15,7 +15,7 @@ from mangum import Mangum
 from core.auth import CallerDep
 from core.log import logger
 from core.context import set_request_context
-from routers import orgs, projects, tasks, approvals, audit
+from routers import orgs, projects, tasks, approvals, audit, incidents
 
 app = FastAPI(
     title="Multi-Tenant SaaS API",
@@ -28,6 +28,7 @@ app.include_router(projects.router)
 app.include_router(tasks.router)
 app.include_router(approvals.router)
 app.include_router(audit.router)
+app.include_router(incidents.router)
 
 # --------------------------------------------------------------------------
 # Error handling

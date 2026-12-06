@@ -104,8 +104,8 @@ def run_transition(m: Membership, pid: str, tid: str, action: str,
     task = get_task_or_404(m.org_id, pid, tid)
 
     if not may_perform(m, task, action):
-        record_denied(f"authz.approval.{action}", m.org_id, m.caller.user_id,
-                   role=m.role, resource_id=tid)
+        record_denied("approval.approve", m.caller.user_id, "self_review",
+                    org_id=m.org_id, resource_id=tid)
         # The handler already required the "review" permission, so for review
         # actions the only way to get here is reviewing your own submission.
         own_submission = action in REVIEW_ACTIONS and allows(m.role, "review")

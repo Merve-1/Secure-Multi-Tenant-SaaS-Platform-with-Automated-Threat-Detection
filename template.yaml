@@ -135,6 +135,7 @@ Resources:
         Variables:
           TABLE_NAME: !Ref MainTable
           AUDIT_TABLE_NAME: !Ref AuditTable
+          INCIDENT_TABLE_NAME: !Ref IncidentTable
       LoggingConfig:
         LogFormat: JSON
         LogGroup: !Ref FastApiLogGroup
@@ -273,6 +274,11 @@ Resources:
                   - dynamodb:PutItem
                   - dynamodb:Query
                 Resource: !GetAtt AuditTable.Arn
+              - Sid: IncidentsReadOnly
+                Effect: Allow
+                Action:
+                  - dynamodb:Query
+                Resource: !GetAtt IncidentTable.Arn
       Tags:
         - Key: Project
           Value: multi-tenant-saas

@@ -365,6 +365,10 @@ h2 {
   background: var(--okbg);
   color: var(--ok);
 }
+.pill.bad {
+  background: #f3e2dd;
+  color: var(--bad);
+}
 
 .empty {
   color: var(--mute);

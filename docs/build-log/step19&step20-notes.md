@@ -52,7 +52,7 @@
 
 - Validate CloudWatch alarms for monitoring errors and failed processing.
 
-![CloudWatch Alarms Test](../images/alaramsTest.png)
+![CloudWatch Alarms Test](../images/alarmsTest.png)
 
 #### 5. AWS Budget & Cost Monitoring
 

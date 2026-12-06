@@ -1,43 +1,103 @@
+
 #!/usr/bin/env bash
-# billing-review.sh - month-to-date cost by service, budget status, alarm count.
-# Read-only. Cost Explorer must be enabled in the console (data appears after
-# about 24 hours), and each Cost Explorer API call is itself billed a small fee
-# (confirm on the Cost Explorer pricing page).
+# billing-review.sh
+# Read-only AWS billing review.
+# Reports historical costs, service breakdown, budgets and alarms.
 
 set -uo pipefail
-START="$(date -u +%Y-%m-01)"
+
+# Project lifetime: adjust if necessary.
+START="${1:-2026-11-01}"
 END="$(date -u -d tomorrow +%Y-%m-%d)"
 
-echo "Month to date ($START to today), by service"
-aws ce get-cost-and-usage --region us-east-1 \
-  --time-period "Start=$START,End=$END" --granularity MONTHLY \
-  --metrics UnblendedCost --group-by Type=DIMENSION,Key=SERVICE \
+ACCOUNT="$(aws sts get-caller-identity --query Account --output text)"
+
+echo "=========================================="
+echo " AWS BILLING REVIEW"
+echo " Account: $ACCOUNT"
+echo " Period: $START to today"
+echo "=========================================="
+
+echo
+echo "== 1. COST BY SERVICE =="
+
+aws ce get-cost-and-usage \
+  --region us-east-1 \
+  --time-period "Start=$START,End=$END" \
+  --granularity MONTHLY \
+  --metrics UnblendedCost \
+  --group-by Type=DIMENSION,Key=SERVICE \
   --output json 2>&1 | python3 -c '
 import json, sys
-raw = sys.stdin.read()
+
 try:
-    data = json.loads(raw)
-except ValueError:
-    print("  Cost Explorer is not available yet:", raw.strip()[:200]); raise SystemExit
-rows = []
+    data = json.load(sys.stdin)
+except Exception as e:
+    print("Cost Explorer error:", e)
+    raise SystemExit(1)
+
+total = 0.0
+
 for period in data.get("ResultsByTime", []):
-    for g in period.get("Groups", []):
-        amount = float(g["Metrics"]["UnblendedCost"]["Amount"])
-        rows.append((amount, g["Keys"][0]))
-rows.sort(reverse=True)
-for amount, name in rows:
-    print(f"  {amount:10.4f} USD  {name}")
-print(f"  {sum(a for a, _ in rows):10.4f} USD  TOTAL")
+    print("\nMonth:", period["TimePeriod"]["Start"][:7])
+
+    rows = []
+    for group in period.get("Groups", []):
+        amount = float(group["Metrics"]["UnblendedCost"]["Amount"])
+        rows.append((amount, group["Keys"][0]))
+
+    rows.sort(reverse=True)
+
+    for amount, service in rows:
+        print(f"  {amount:12.4f} USD  {service}")
+        total += amount
+
+print(f"\n  TOTAL: {total:.4f} USD")
 '
 
 echo
-echo "Budget"
-ACCOUNT="$(aws sts get-caller-identity --query Account --output text)"
-aws budgets describe-budgets --account-id "$ACCOUNT" \
-  --query 'Budgets[].{name:BudgetName,limit:BudgetLimit.Amount,spent:CalculatedSpend.ActualSpend.Amount,forecast:CalculatedSpend.ForecastedSpend.Amount}' \
+echo "== 2. PROJECT TAG COST (if historically available) =="
+
+aws ce get-cost-and-usage \
+  --region us-east-1 \
+  --time-period "Start=$START,End=$END" \
+  --granularity MONTHLY \
+  --metrics UnblendedCost \
+  --filter '{
+    "Tags": {
+      "Key": "Project",
+      "Values": ["multi-tenant-saas"]
+    }
+  }' \
   --output table 2>&1
 
 echo
-echo "Alarms in this project (confirm the free allowance on the CloudWatch pricing page)"
-aws cloudwatch describe-alarms --region eu-north-1 --alarm-name-prefix saas-dev- \
-  --query 'length(MetricAlarms)' --output text
+echo "== 3. AWS BUDGETS =="
+
+aws budgets describe-budgets \
+  --account-id "$ACCOUNT" \
+  --query 'Budgets[].{
+    Name:BudgetName,
+    Limit:BudgetLimit.Amount,
+    Spent:CalculatedSpend.ActualSpend.Amount,
+    Forecast:CalculatedSpend.ForecastedSpend.Amount
+  }' \
+  --output table 2>&1
+
+echo
+echo "== 4. CLOUDWATCH ALARMS =="
+
+for REGION in eu-north-1 us-east-1; do
+    echo "Region: $REGION"
+
+    aws cloudwatch describe-alarms \
+      --region "$REGION" \
+      --alarm-name-prefix saas-dev- \
+      --query 'length(MetricAlarms)' \
+      --output text 2>&1
+done
+
+echo
+echo "=========================================="
+echo " BILLING REVIEW COMPLETED"
+echo "=========================================="

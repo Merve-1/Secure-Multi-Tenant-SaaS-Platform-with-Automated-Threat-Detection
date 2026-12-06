@@ -54,6 +54,7 @@
   let filters = { search: '', project: '' };
   let audit = { items: [], next: null, loading: false, error: '' };
   let auditFilters = { outcome: '', action: '' };
+  let incidents = { items: [], next: null, loading: false, error: '' };
 
   /* ========================================================================
      Helpers
@@ -204,18 +205,25 @@
       // Ignore storage errors
     }
   }
-
   async function api(method, path, body) {
     const headers = { Authorization: 'Bearer ' + session.token };
     if (body) {
       headers['Content-Type'] = 'application/json';
     }
 
-    const response = await fetch(config.apiUrl.replace(/\/$/, '') + path, {
-      method,
-      headers,
-      body: body ? JSON.stringify(body) : undefined,
-    });
+    let response;
+    for (let attempt = 0; ; attempt++) {
+      response = await fetch(config.apiUrl.replace(/\/$/, '') + path, {
+        method,
+        headers,
+        body: body ? JSON.stringify(body) : undefined,
+      });
+      // A throttled request never reached the Lambda, so retrying is safe.
+      if (response.status !== 429 || attempt >= 3) {
+        break;
+      }
+      await new Promise(resolve => setTimeout(resolve, 500 * 2 ** attempt));
+    }
 
     if (response.status === 401) {
       logout();
@@ -225,15 +233,24 @@
       return null;
     }
 
-    const json = await response.json().catch(() => ({}));
+    const json = await response.json().catch(() => null);
 
     if (!response.ok) {
-      if (json.errors) {
+      if (json && json.errors) {
         throw new Error(json.errors.map(e => `${e.field}: ${e.message}`).join('; '));
       }
-      throw new Error(json.detail || 'Request failed');
+      if (response.status === 403 && !json) {
+        throw new Error('Blocked by the firewall. Remove unusual characters such as <script> and try again.');
+      }
+      if (response.status === 429) {
+        throw new Error('Too many requests. Wait a moment and try again.');
+      }
+      const detail = json && json.detail;
+      throw new Error(Array.isArray(detail)
+        ? detail.map(d => d.msg).join('; ')
+        : detail || 'Request failed');
     }
-    return json;
+    return json || {};
   }
 
   async function fetchAll(path) {
@@ -259,6 +276,7 @@
     data.tasks = [];
     data.pending = [];
     audit = { items: [], next: null, loading: false, error: '' };
+    incidents = { items: [], next: null, loading: false, error: '' };
     if (!data.org) {
       return;
     }
@@ -318,6 +336,27 @@ async function loadAudit(append = false) {
     render();
   }
 }
+async function loadIncidents(append = false) {
+    incidents.loading = true;
+    incidents.error = '';
+    if (!append) {
+      incidents.items = [];
+      incidents.next = null;
+    }
+    render();
+    try {
+      const query = new URLSearchParams({ limit: '50' });
+      if (append && incidents.next) query.set('cursor', incidents.next);
+      const page = await api('GET', `${orgPath()}/incidents?${query}`);
+      incidents.items = incidents.items.concat(page.items);
+      incidents.next = page.next_cursor;
+    } catch (err) {
+      incidents.error = err.message;
+    } finally {
+      incidents.loading = false;
+      render();
+    }
+  }
 
   /* ========================================================================
      Login & shell
@@ -352,8 +391,8 @@ async function loadAudit(append = false) {
     return `<button class="nav${active}" data-route="${key}"><i>${icon}</i>${label}${badge}</button>`;
   }
 
-  function disabledNav(label, icon) {
-    return `<button class="nav" disabled title="Coming soon"><i>${icon}</i>${label}</button>`;
+  function disabledNav(label, icon, reason = 'Coming soon') {
+    return `<button class="nav" disabled title="${reason}"><i>${icon}</i>${label}</button>`;
   }
 
   function renderShell() {
@@ -375,8 +414,12 @@ async function loadAudit(append = false) {
           ${navButton('approvals', 'Approvals', '◷')}
 
           <div class="label">SECURITY &amp; GOVERNANCE</div>
-          ${disabledNav('Security incidents', '~')}
-                    ${can('audit') ? navButton('audit', 'Audit trail', '≡') : disabledNav('Audit trail', '≡')}
+          ${can('audit')
+            ? navButton('incidents', 'Security incidents', '~')
+            : disabledNav('Security incidents', '~', 'Admins only')}
+          ${can('audit')
+            ? navButton('audit', 'Audit trail', '≡')
+            : disabledNav('Audit trail', '≡', 'Admins only')}
 
           <div class="me">
             <div class="user">
@@ -686,7 +729,7 @@ async function loadAudit(append = false) {
   function auditRow(item) {
     const denied = item.outcome === 'denied';
     const pill = denied
-      ? '<span class="pill" style="color:#b3261e">Denied</span>'
+      ? '<span class="pill bad">Denied</span>'
       : '<span class="pill ok">Success</span>';
     const when = new Date(item.timestamp).toLocaleString();
     const details = auditDetails(item);
@@ -772,6 +815,42 @@ async function loadAudit(append = false) {
         <span class="split">${controls}</span>
       </li>`;
   }
+    function incidentRow(item) {
+    const high = item.severity === 'high';
+    const pill = `<span class="pill${high ? ' bad' : ''}">${esc(item.severity.toUpperCase())}</span>`;
+    return `
+      <li title="${esc((item.request_ids || []).join(', '))}">
+        <span>
+          <b>${esc(item.rule.replace(/_/g, ' '))}</b>
+          <small>${esc(item.summary)}</small>
+          <small>${esc(item.actions.join(', '))} · ${item.count} in ${item.window_seconds}s</small>
+        </span>
+        <span class="split">
+          ${pill}
+          <small class="mute">${esc(new Date(item.created_at).toLocaleString())}</small>
+        </span>
+      </li>`;
+  }
+
+  function viewIncidents() {
+    let body;
+    if (incidents.error) {
+      body = `<p class="err">${esc(incidents.error)}</p>`;
+    } else if (!incidents.items.length && incidents.loading) {
+      body = '<p class="empty">Loading…</p>';
+    } else if (!incidents.items.length) {
+      body = '<p class="empty">No security incidents for this organization.</p>';
+    } else {
+      body = `<ul class="rows">${incidents.items.map(incidentRow).join('')}</ul>`;
+    }
+    const more = incidents.next && !incidents.loading
+      ? '<button class="btn ghost" data-act="incidents-more">Load more</button>' : '';
+    return `
+      ${pageHead('SECURITY INCIDENTS', 'Security incidents',
+        'Detected abuse in this organization, such as repeated denied actions.',
+        '<button class="btn ghost" data-act="incidents-refresh">Refresh</button>')}
+      <div class="card">${body}${more}</div>`;
+  }
 
   function viewOrganizations() {
     const org = data.org;
@@ -836,6 +915,7 @@ async function loadAudit(append = false) {
       organizations: viewOrganizations,
       approvals: viewApprovals,
       audit: viewAudit,
+      incidents: viewIncidents,
     };
     const view = data.org ? views[route] : viewNoOrganization;
     document.getElementById('main').innerHTML = view();
@@ -1031,6 +1111,8 @@ async function loadAudit(append = false) {
     },
     'audit-more': () => run(() => loadAudit(true)),
     'audit-refresh': () => run(() => loadAudit()),
+    'incidents-more': () => run(() => loadIncidents(true)),
+    'incidents-refresh': () => run(() => loadIncidents()),
   };
 
 
@@ -1047,7 +1129,11 @@ async function loadAudit(append = false) {
       if (route === 'audit') {
         run(() => loadAudit());
       }
+      if (route === 'incidents') {
+        run(() => loadIncidents());
+      }
       return;
+      
     }
 
     const deleteButton = event.target.closest('[data-delete]');
@@ -1161,7 +1247,7 @@ async function loadAudit(append = false) {
 
   async function start() {
     const hash = location.hash.slice(1);
-    if (['overview', 'organizations', 'approvals', 'projects', 'tasks', 'audit'].includes(hash)) {
+    if (['overview', 'organizations', 'approvals', 'projects', 'tasks', 'audit', 'incidents'].includes(hash)) {
       route = hash;
     }
 
@@ -1178,14 +1264,13 @@ async function loadAudit(append = false) {
       return;
     }
 
-        if (route === 'audit' && !can('audit')) {
+    if ((route === 'audit' || route === 'incidents') && !can('audit')) {
       route = 'overview';
     }
     app.innerHTML = '';
     render();
-    if (route === 'audit') {
-      run(() => loadAudit());
-    }
+    if (route === 'audit') run(() => loadAudit());
+    if (route === 'incidents') run(() => loadIncidents());
   }
 
   async function init() {
